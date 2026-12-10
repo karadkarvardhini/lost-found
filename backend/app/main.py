@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,12 +15,20 @@ from app.routers import matches as matches_router
 from app.routers import notifications as notifications_router
 
 
+def _should_mount_local_uploads(settings) -> bool:
+    return (
+        settings.storage_backend == "local"
+        and not os.environ.get("VERCEL")
+        and settings.environment != "production"
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
-    # Ensure local upload directory exists
-    upload_dir = Path(__file__).resolve().parents[1] / settings.local_upload_dir
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    if _should_mount_local_uploads(settings):
+        upload_dir = Path(__file__).resolve().parents[1] / settings.local_upload_dir
+        upload_dir.mkdir(parents=True, exist_ok=True)
 
     # Attempt Firebase initialization (non-fatal during initial setup)
     init_firebase()
@@ -44,10 +53,11 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Serve local uploads when using local storage backend
-    upload_dir = Path(__file__).resolve().parents[1] / settings.local_upload_dir
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
+    # Serve local uploads only in local non-serverless development mode
+    if _should_mount_local_uploads(settings):
+        upload_dir = Path(__file__).resolve().parents[1] / settings.local_upload_dir
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        app.mount("/uploads", StaticFiles(directory=str(upload_dir)), name="uploads")
 
     app.include_router(auth_router.router, prefix="/api")
     app.include_router(items_router.router, prefix="/api")
@@ -56,6 +66,7 @@ def create_app() -> FastAPI:
     app.include_router(notifications_router.router, prefix="/api")
 
     @app.get("/health", tags=["System"])
+    @app.get("/api/health", tags=["System"])
     def health_check():
         fb_status = get_firebase_status()
         return {

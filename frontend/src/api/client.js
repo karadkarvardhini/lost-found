@@ -1,6 +1,7 @@
 import { auth } from '../firebase/config';
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:8000' : '');
 export const DEMO_TOKEN_KEY = 'lfd_demo_token';
 export const DEMO_USER_KEY = 'lfd_demo_user';
 
