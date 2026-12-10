@@ -1,0 +1,22 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+serviceAccountKey.json
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Node / Vite
+node_modules/
+dist/
+
+# Local runtime & uploads
+uploads/
+local_demo_db.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db
