@@ -1,12 +1,20 @@
 import io
 import unittest
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.main import app
+
+
+def _make_png_bytes() -> io.BytesIO:
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), color=(20, 45, 160)).save(buf, format="PNG")
+    buf.seek(0)
+    return buf
 
 
 class ItemsRoutesTests(unittest.TestCase):
@@ -16,24 +24,109 @@ class ItemsRoutesTests(unittest.TestCase):
     def _auth_headers(self):
         return {"Authorization": "Bearer valid-token"}
 
+    @patch("app.services.storage.get_settings")
     @patch("app.core.security.firebase_auth.verify_id_token")
     @patch("app.core.security.get_firebase_status", return_value={"initialized": True, "error": None})
-    def test_upload_image_returns_url_and_tags(self, _mock_status, mock_verify):
+    def test_upload_image_returns_url_and_tags(self, _mock_status, mock_verify, mock_settings):
         mock_verify.return_value = {"uid": "u1", "email": "a@b.com", "name": "Alex"}
-
-        buf = io.BytesIO()
-        Image.new("RGB", (64, 64), color=(20, 45, 160)).save(buf, format="PNG")
-        buf.seek(0)
+        mock_settings.return_value = SimpleNamespace(
+            storage_backend="local",
+            environment="development",
+            local_upload_dir="uploads",
+            firebase_storage_bucket="",
+        )
 
         res = self.client.post(
             "/api/items/upload-image",
-            files={"file": ("wallet.png", buf, "image/png")},
+            files={"file": ("wallet.png", _make_png_bytes(), "image/png")},
             headers=self._auth_headers(),
         )
         self.assertEqual(res.status_code, 200)
         body = res.json()
         self.assertTrue(body["image_url"].startswith("/uploads/items/"))
         self.assertTrue(len(body["suggested_tags"]) >= 1)
+
+    @patch("cloudinary.uploader.upload")
+    @patch("app.services.storage.get_settings")
+    @patch("app.core.security.firebase_auth.verify_id_token")
+    @patch("app.core.security.get_firebase_status", return_value={"initialized": True, "error": None})
+    def test_upload_image_cloudinary_returns_secure_url(
+        self, _mock_status, mock_verify, mock_settings, mock_cld_upload
+    ):
+        mock_verify.return_value = {"uid": "u1", "email": "a@b.com", "name": "Alex"}
+        mock_settings.return_value = SimpleNamespace(
+            storage_backend="cloudinary",
+            environment="production",
+            cloudinary_cloud_name="demo-cloud",
+            cloudinary_api_key="demo-key",
+            cloudinary_api_secret="super-secret-value",
+        )
+        mock_cld_upload.return_value = {
+            "secure_url": "https://res.cloudinary.com/demo-cloud/image/upload/v1/lost-found-detective/items/abc.png"
+        }
+
+        res = self.client.post(
+            "/api/items/upload-image",
+            files={"file": ("wallet.png", _make_png_bytes(), "image/png")},
+            headers=self._auth_headers(),
+        )
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(
+            body["image_url"],
+            "https://res.cloudinary.com/demo-cloud/image/upload/v1/lost-found-detective/items/abc.png",
+        )
+        self.assertNotIn("super-secret-value", res.text)
+        mock_cld_upload.assert_called_once()
+
+    @patch("app.services.storage.get_settings")
+    @patch("app.core.security.firebase_auth.verify_id_token")
+    @patch("app.core.security.get_firebase_status", return_value={"initialized": True, "error": None})
+    def test_upload_image_cloudinary_missing_credentials_returns_503(
+        self, _mock_status, mock_verify, mock_settings
+    ):
+        mock_verify.return_value = {"uid": "u1", "email": "a@b.com", "name": "Alex"}
+        mock_settings.return_value = SimpleNamespace(
+            storage_backend="cloudinary",
+            environment="production",
+            cloudinary_cloud_name="",
+            cloudinary_api_key="",
+            cloudinary_api_secret="",
+        )
+
+        res = self.client.post(
+            "/api/items/upload-image",
+            files={"file": ("wallet.png", _make_png_bytes(), "image/png")},
+            headers=self._auth_headers(),
+        )
+        self.assertEqual(res.status_code, 503)
+        self.assertIn("Cloudinary credentials", res.json()["detail"])
+
+    @patch("cloudinary.uploader.upload")
+    @patch("app.services.storage.get_settings")
+    @patch("app.core.security.firebase_auth.verify_id_token")
+    @patch("app.core.security.get_firebase_status", return_value={"initialized": True, "error": None})
+    def test_upload_image_cloudinary_failure_returns_502_without_leaking_secrets(
+        self, _mock_status, mock_verify, mock_settings, mock_cld_upload
+    ):
+        mock_verify.return_value = {"uid": "u1", "email": "a@b.com", "name": "Alex"}
+        mock_settings.return_value = SimpleNamespace(
+            storage_backend="cloudinary",
+            environment="production",
+            cloudinary_cloud_name="demo-cloud",
+            cloudinary_api_key="demo-key",
+            cloudinary_api_secret="super-secret-value",
+        )
+        mock_cld_upload.side_effect = RuntimeError("Upstream error with super-secret-value")
+
+        res = self.client.post(
+            "/api/items/upload-image",
+            files={"file": ("wallet.png", _make_png_bytes(), "image/png")},
+            headers=self._auth_headers(),
+        )
+        self.assertEqual(res.status_code, 502)
+        self.assertEqual(res.json()["detail"], "Failed to upload image to Cloudinary.")
+        self.assertNotIn("super-secret-value", res.text)
 
     @patch("app.routers.items.get_firestore_client")
     @patch("app.core.security.firebase_auth.verify_id_token")

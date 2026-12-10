@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     storage_backend: str = "local"
     local_upload_dir: str = "uploads"
 
+    # Cloudinary (used when STORAGE_BACKEND=cloudinary)
+    cloudinary_cloud_name: str = ""
+    cloudinary_api_key: str = ""
+    cloudinary_api_secret: str = ""
+
     # AI
     gemini_api_key: str = ""
     gemini_text_model: str = "gemini-2.5-flash"
